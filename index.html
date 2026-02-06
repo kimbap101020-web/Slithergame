@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Slither Clone</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #070b14; font-family: sans-serif; }
+        canvas { display: block; cursor: crosshair; }
+        
+        #ui {
+            position: absolute;
+            top: 20px; left: 20px;
+            color: white; pointer-events: none;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+
+        #minimap {
+            position: absolute;
+            bottom: 20px; right: 20px;
+            width: 150px; height: 150px;
+            background: rgba(255,255,255,0.1);
+            border: 2px solid rgba(255,255,255,0.3);
+            border-radius: 50%;
+        }
+
+        .stats { font-size: 1.2rem; font-weight: bold; color: #00f2ff; }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <div class="stats">Panjang: <span id="score">10</span></div>
+        <div style="font-size: 0.8rem; opacity: 0.7;">Klik/Tahan untuk Boost</div>
+    </div>
+    
+    <canvas id="gameCanvas"></canvas>
+    <div id="minimap"></div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+
+        // Konfigurasi Dunia
+        const WORLD_SIZE = 3000;
+        let width, height;
+        let score = 10;
+        
+        // State Pemain
+        let player = {
+            x: WORLD_SIZE / 2,
+            y: WORLD_SIZE / 2,
+            radius: 12,
+            angle: 0,
+            speed: 3,
+            segments: [],
+            color: '#00f2ff'
+        };
+
+        let mouse = { x: 0, y: 0 };
+        let isBoosting = false;
+        let foods = [];
+
+        // Inisialisasi
+        function init() {
+            resize();
+            // Buat segmen awal
+            for (let i = 0; i < score; i++) {
+                player.segments.push({ x: player.x, y: player.y });
+            }
+            // Buat makanan awal
+            for (let i = 0; i < 400; i++) spawnFood();
+            
+            window.addEventListener('resize', resize);
+            window.addEventListener('mousemove', e => {
+                mouse.x = e.clientX;
+                mouse.y = e.clientY;
+            });
+            window.addEventListener('mousedown', () => isBoosting = true);
+            window.addEventListener('mouseup', () => isBoosting = false);
+            
+            // Touch support
+            window.addEventListener('touchmove', e => {
+                mouse.x = e.touches[0].clientX;
+                mouse.y = e.touches[0].clientY;
+            }, {passive: false});
+            window.addEventListener('touchstart', () => isBoosting = true);
+            window.addEventListener('touchend', () => isBoosting = false);
+
+            gameLoop();
+        }
+
+        function resize() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+        }
+
+        function spawnFood() {
+            foods.push({
+                x: Math.random() * WORLD_SIZE,
+                y: Math.random() * WORLD_SIZE,
+                size: Math.random() * 4 + 2,
+                color: `hsl(${Math.random() * 360}, 100%, 50%)`
+            });
+        }
+
+        function update() {
+            // Kalkulasi Sudut ke Mouse
+            const dx = mouse.x - width / 2;
+            const dy = mouse.y - height / 2;
+            const targetAngle = Math.atan2(dy, dx);
+            
+            // Turn smoothing
+            let angleDiff = targetAngle - player.angle;
+            while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+            while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+            player.angle += angleDiff * 0.1;
+
+            // Kecepatan
+            player.speed = isBoosting && score > 5 ? 6 : 3;
+            if (isBoosting && score > 5) {
+                if (Math.random() > 0.9) { // Boost mengonsumsi panjang
+                    score -= 0.01;
+                    player.segments.pop();
+                }
+            }
+
+            // Update Posisi Kepala
+            player.x += Math.cos(player.angle) * player.speed;
+            player.y += Math.sin(player.angle) * player.speed;
+
+            // Batasan Dunia
+            player.x = Math.max(0, Math.min(WORLD_SIZE, player.x));
+            player.y = Math.max(0, Math.min(WORLD_SIZE, player.y));
+
+            // Update Segmen Tubuh (Sistem Follow)
+            let prev = { x: player.x, y: player.y };
+            const distBetween = 6;
+
+            for (let i = 0; i < player.segments.length; i++) {
+                let seg = player.segments[i];
+                const dx = prev.x - seg.x;
+                const dy = prev.y - seg.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+
+                if (distance > distBetween) {
+                    const angle = Math.atan2(dy, dx);
+                    seg.x = prev.x - Math.cos(angle) * distBetween;
+                    seg.y = prev.y - Math.sin(angle) * distBetween;
+                }
+                prev = seg;
+            }
+
+            // Cek Makan
+            foods.forEach((food, index) => {
+                const fdx = player.x - food.x;
+                const fdy = player.y - food.y;
+                if (Math.sqrt(fdx*fdx + fdy*fdy) < player.radius + food.size) {
+                    foods.splice(index, 1);
+                    score++;
+                    player.segments.push({ ...player.segments[player.segments.length - 1] });
+                    spawnFood();
+                }
+            });
+
+            scoreEl.innerText = Math.floor(score);
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, width, height);
+
+            // Kamera (Mengikuti player)
+            const camX = width / 2 - player.x;
+            const camY = height / 2 - player.y;
+
+            ctx.save();
+            ctx.translate(camX, camY);
+
+            // Gambar Grid
+            ctx.strokeStyle = '#1e293b';
+            ctx.lineWidth = 1;
+            for (let x = 0; x <= WORLD_SIZE; x += 100) {
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, WORLD_SIZE); ctx.stroke();
+            }
+            for (let y = 0; y <= WORLD_SIZE; y += 100) {
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(WORLD_SIZE, y); ctx.stroke();
+            }
+
+            // Gambar Makanan
+            foods.forEach(food => {
+                ctx.fillStyle = food.color;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = food.color;
+                ctx.beginPath();
+                ctx.arc(food.x, food.y, food.size, 0, Math.PI * 2);
+                ctx.fill();
+            });
+            ctx.shadowBlur = 0;
+
+            // Gambar Tubuh Ular
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.strokeStyle = player.color;
+            ctx.lineWidth = player.radius * 2;
+            
+            ctx.beginPath();
+            ctx.moveTo(player.x, player.y);
+            player.segments.forEach(seg => ctx.lineTo(seg.x, seg.y));
+            ctx.stroke();
+
+            // Gambar Kepala
+            ctx.fillStyle = 'white';
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        init();
+    </script>
+</body>
+</html>
